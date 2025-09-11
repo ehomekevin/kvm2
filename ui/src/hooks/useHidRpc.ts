@@ -6,12 +6,15 @@ import {
   HID_RPC_VERSION,
   HandshakeMessage,
   KeyboardReportMessage,
+  KeypressKeepAliveMessage,
   KeypressReportMessage,
   MouseReportMessage,
   PointerReportMessage,
   RpcMessage,
   unmarshalHidRpcMessage,
 } from "./hidRpc";
+
+const KEEPALIVE_MESSAGE = new KeypressKeepAliveMessage();
 
 export function useHidRpc(onHidRpcMessage?: (payload: RpcMessage) => void) {
   const { rpcHidChannel, setRpcHidProtocolVersion, rpcHidProtocolVersion } = useRTCStore();
@@ -67,6 +70,10 @@ export function useHidRpc(onHidRpcMessage?: (payload: RpcMessage) => void) {
     },
     [sendMessage],
   );
+
+  const reportKeypressKeepAlive = useCallback(() => {
+    sendMessage(KEEPALIVE_MESSAGE);
+  }, [sendMessage]);
 
   const sendHandshake = useCallback(() => {
     if (rpcHidProtocolVersion) return;
@@ -143,6 +150,7 @@ export function useHidRpc(onHidRpcMessage?: (payload: RpcMessage) => void) {
     reportKeypressEvent,
     reportAbsMouseEvent,
     reportRelMouseEvent,
+    reportKeypressKeepAlive,
     rpcHidProtocolVersion,
     rpcHidReady,
     rpcHidStatus,

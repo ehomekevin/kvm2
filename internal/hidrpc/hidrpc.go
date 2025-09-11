@@ -10,14 +10,15 @@ import (
 type MessageType byte
 
 const (
-	TypeHandshake        MessageType = 0x01
-	TypeKeyboardReport   MessageType = 0x02
-	TypePointerReport    MessageType = 0x03
-	TypeWheelReport      MessageType = 0x04
-	TypeKeypressReport   MessageType = 0x05
-	TypeMouseReport      MessageType = 0x06
-	TypeKeyboardLedState MessageType = 0x32
-	TypeKeydownState     MessageType = 0x33
+	TypeHandshake               MessageType = 0x01
+	TypeKeyboardReport          MessageType = 0x02
+	TypePointerReport           MessageType = 0x03
+	TypeWheelReport             MessageType = 0x04
+	TypeKeypressReport          MessageType = 0x05
+	TypeKeypressKeepAliveReport MessageType = 0x09
+	TypeMouseReport             MessageType = 0x06
+	TypeKeyboardLedState        MessageType = 0x32
+	TypeKeydownState            MessageType = 0x33
 )
 
 const (
@@ -96,5 +97,13 @@ func NewKeydownStateMessage(state usbgadget.KeysDownState) *Message {
 	return &Message{
 		t: TypeKeydownState,
 		d: data,
+	}
+}
+
+// NewKeypressKeepAliveMessage creates a new keypress keep alive message.
+func NewKeypressKeepAliveMessage() *Message {
+	return &Message{
+		t: TypeKeypressKeepAliveReport,
+		d: []byte{},
 	}
 }
