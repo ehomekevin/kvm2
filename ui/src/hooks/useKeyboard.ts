@@ -104,7 +104,7 @@ export default function useKeyboard() {
     }
   };
 
-  const KEEPALIVE_INTERVAL = 200; // 200ms interval
+  const KEEPALIVE_INTERVAL = 75; // 200ms interval
 
   const cancelKeepAlive = useCallback(() => {
     if (keepAliveTimerRef.current) {
