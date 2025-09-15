@@ -9,20 +9,12 @@ import { TextAreaWithLabel } from "@components/TextArea";
 import { SettingsPageHeader } from "@components/SettingsPageheader";
 import { JsonRpcResponse, useJsonRpc } from "@/hooks/useJsonRpc";
 import { useHidStore, useRTCStore, useUiStore, useSettingsStore } from "@/hooks/stores";
-import { keys, modifiers } from "@/keyboardMappings";
-import { KeyStroke } from "@/keyboardLayouts";
+import { keys } from "@/keyboardMappings";
 import useKeyboardLayout from "@/hooks/useKeyboardLayout";
-import notifications from "@/notifications";
 
-const hidKeyboardPayload = (modifier: number, keys: number[]) => {
-  return { modifier, keys };
-};
+import useKeyboard from "../../hooks/useKeyboard";
 
-const modifierCode = (shift?: boolean, altRight?: boolean) => {
-  return (shift ? modifiers.ShiftLeft : 0)
-       | (altRight ? modifiers.AltRight : 0)
-}
-const noModifier = 0
+
 
 export default function PasteModal() {
   const TextAreaRef = useRef<HTMLTextAreaElement>(null);
@@ -34,9 +26,9 @@ export default function PasteModal() {
 
   const [invalidChars, setInvalidChars] = useState<string[]>([]);
   const close = useClose();
-
+  const { handleKeyPress } = useKeyboard();
   const { setKeyboardLayout } = useSettingsStore();
-  const { selectedKeyboard }  = useKeyboardLayout();
+  const { selectedKeyboard } = useKeyboardLayout();
 
   useEffect(() => {
     send("getKeyboardLayout", {}, (resp: JsonRpcResponse) => {
@@ -58,51 +50,29 @@ export default function PasteModal() {
     if (rpcDataChannel?.readyState !== "open" || !TextAreaRef.current) return;
     if (!selectedKeyboard) return;
 
-    const text = TextAreaRef.current.value;
 
-    try {
-      for (const char of text) {
-        const keyprops = selectedKeyboard.chars[char];
-        if (!keyprops) continue;
-
-        const { key, shift, altRight, deadKey, accentKey } = keyprops;
-        if (!key) continue;
-
-        // if this is an accented character, we need to send that accent FIRST
-        if (accentKey) {
-          await sendKeystroke({modifier: modifierCode(accentKey.shift, accentKey.altRight), keys: [ keys[accentKey.key] ] })
-        }
-
-        // now send the actual key
-        await sendKeystroke({ modifier: modifierCode(shift, altRight), keys: [ keys[key] ]});
-
-        // if what was requested was a dead key, we need to send an unmodified space to emit
-        // just the accent character
-        if (deadKey) {
-           await sendKeystroke({ modifier: noModifier, keys: [ keys["Space"] ] });
-        }
-
-        // now send a message with no keys down to "release" the keys
-        await sendKeystroke({ modifier: 0, keys: [] });
+    for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 26; i++) {
+        handleKeyPress(keys[`Key${String.fromCharCode(65 + i)}`], true);
+        await new Promise(resolve => setTimeout(resolve, 50));
+        handleKeyPress(keys[`Key${String.fromCharCode(65 + i)}`], false);
+        await new Promise(resolve => setTimeout(resolve, 50));
       }
-    } catch (error) {
-      console.error("Failed to paste text:", error);
-      notifications.error("Failed to paste text");
+      await new Promise(resolve => setTimeout(resolve, 50));
+      handleKeyPress(keys.Enter, true);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      handleKeyPress(keys.Enter, false);
+      await new Promise(resolve => setTimeout(resolve, 50));
     }
 
-    async function sendKeystroke(stroke: KeyStroke) {
-      await new Promise<void>((resolve, reject) => {
-        send(
-          "keyboardReport",
-          hidKeyboardPayload(stroke.modifier, stroke.keys),
-          params => {
-            if ("error" in params) return reject(params.error);
-            resolve();
-          }
-        );
-      });
-    }
-  }, [selectedKeyboard, rpcDataChannel?.readyState, send, setDisableVideoFocusTrap, setPasteModeEnabled]);
+
+    // for (let index = 0; index < 2; index++) {
+    //   handleKeyPress(keys.KeyA, true);
+    //   await new Promise(resolve => setTimeout(resolve, 3000));
+    //   handleKeyPress(keys.KeyA, false);
+    // }
+
+  }, [setPasteModeEnabled, setDisableVideoFocusTrap, rpcDataChannel?.readyState, selectedKeyboard, handleKeyPress]);
 
   useEffect(() => {
     if (TextAreaRef.current) {
