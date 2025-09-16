@@ -99,11 +99,3 @@ func NewKeydownStateMessage(state usbgadget.KeysDownState) *Message {
 		d: data,
 	}
 }
-
-// NewKeypressKeepAliveMessage creates a new keypress keep alive message.
-func NewKeypressKeepAliveMessage() *Message {
-	return &Message{
-		t: TypeKeypressKeepAliveReport,
-		d: []byte{},
-	}
-}
