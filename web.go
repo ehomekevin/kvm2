@@ -184,6 +184,16 @@ func setupRouter() *gin.Engine {
 		protected.PUT("/auth/password-local", handleUpdatePassword)
 		protected.DELETE("/auth/local-password", handleDeletePassword)
 		protected.POST("/storage/upload", handleUploadHttp)
+
+		// Audio handlers
+		protected.GET("/audio/status", handleAudioStatus)
+		protected.POST("/audio/mute", handleAudioMute)
+		protected.GET("/audio/quality", handleAudioQuality)
+		protected.POST("/audio/quality", handleSetAudioQuality)
+		protected.POST("/microphone/start", handleMicrophoneStart)
+		protected.POST("/microphone/stop", handleMicrophoneStop)
+		protected.POST("/microphone/mute", handleMicrophoneMute)
+		protected.POST("/microphone/reset", handleMicrophoneReset)
 	}
 
 	// Catch-all route for SPA
@@ -454,6 +464,10 @@ func handleWebRTCSignalWsMessages(
 			if err = currentSession.peerConnection.AddICECandidate(candidate); err != nil {
 				l.Warn().Str("error", err.Error()).Msg("failed to add incoming ICE candidate to our peer connection")
 			}
+		} else if message.Type == "subscribe-audio-events" {
+			handleSubscribeAudioEvents(connectionID, wsCon, runCtx, &l)
+		} else if message.Type == "unsubscribe-audio-events" {
+			handleUnsubscribeAudioEvents(connectionID, &l)
 		}
 	}
 }

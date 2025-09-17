@@ -1,4 +1,4 @@
-import { MdOutlineContentPasteGo } from "react-icons/md";
+import { MdOutlineContentPasteGo, MdVolumeOff, MdVolumeUp, MdGraphicEq } from "react-icons/md";
 import { LuCable, LuHardDrive, LuMaximize, LuSettings, LuSignal } from "react-icons/lu";
 import { FaKeyboard } from "react-icons/fa6";
 import { Popover, PopoverButton, PopoverPanel } from "@headlessui/react";
@@ -18,12 +18,39 @@ import PasteModal from "@/components/popovers/PasteModal";
 import WakeOnLanModal from "@/components/popovers/WakeOnLan/Index";
 import MountPopopover from "@/components/popovers/MountPopover";
 import ExtensionPopover from "@/components/popovers/ExtensionPopover";
+import AudioControlPopover from "@/components/popovers/AudioControlPopover";
 import { useDeviceUiNavigation } from "@/hooks/useAppNavigation";
+import { useAudioEvents } from "@/hooks/useAudioEvents";
+import { useUsbDeviceConfig } from "@/hooks/useUsbDeviceConfig";
+
+
+// Type for microphone error
+interface MicrophoneError {
+  type: 'permission' | 'device' | 'network' | 'unknown';
+  message: string;
+}
+
+// Type for microphone hook return value
+interface MicrophoneHookReturn {
+  isMicrophoneActive: boolean;
+  isMicrophoneMuted: boolean;
+  microphoneStream: MediaStream | null;
+  startMicrophone: (deviceId?: string) => Promise<{ success: boolean; error?: MicrophoneError }>;
+  stopMicrophone: () => Promise<{ success: boolean; error?: MicrophoneError }>;
+  toggleMicrophoneMute: () => Promise<{ success: boolean; error?: MicrophoneError }>;
+  syncMicrophoneState: () => Promise<void>;
+  // Loading states
+  isStarting: boolean;
+  isStopping: boolean;
+  isToggling: boolean;
+}
 
 export default function Actionbar({
   requestFullscreen,
+  microphone,
 }: {
   requestFullscreen: () => Promise<void>;
+  microphone: MicrophoneHookReturn;
 }) {
   const { navigateTo } = useDeviceUiNavigation();
   const { isVirtualKeyboardEnabled, setVirtualKeyboardEnabled } = useHidStore();
@@ -51,6 +78,16 @@ export default function Actionbar({
     },
     [setDisableVideoFocusTrap],
   );
+
+  // Use WebSocket-based audio events for real-time updates
+  const { audioMuted } = useAudioEvents();
+  
+  // Use WebSocket data exclusively - no polling fallback
+  const isMuted = audioMuted ?? false; // Default to false if WebSocket data not available yet
+  
+  // Get USB device configuration to check if audio is enabled
+  const { usbDeviceConfig } = useUsbDeviceConfig();
+  const isAudioEnabledInUsb = usbDeviceConfig?.audio ?? true; // Default to true while loading
 
   return (
     <Container className="border-b border-b-slate-800/20 bg-white dark:border-b-slate-300/20 dark:bg-slate-900">
@@ -89,7 +126,7 @@ export default function Actionbar({
                 "flex origin-top flex-col transition duration-300 ease-out data-closed:translate-y-8 data-closed:opacity-0",
               )}
             >
-              {({ open }) => {
+              {({ open }: { open: boolean }) => {
                 checkIfStateChanged(open);
                 return (
                   <div className="mx-auto w-full max-w-xl">
@@ -131,7 +168,7 @@ export default function Actionbar({
                   "flex origin-top flex-col transition duration-300 ease-out data-closed:translate-y-8 data-closed:opacity-0",
                 )}
               >
-                {({ open }) => {
+                {({ open }: { open: boolean }) => {
                   checkIfStateChanged(open);
                   return (
                     <div className="mx-auto w-full max-w-xl">
@@ -183,7 +220,7 @@ export default function Actionbar({
                   "flex origin-top flex-col transition duration-300 ease-out data-closed:translate-y-8 data-closed:opacity-0",
                 )}
               >
-                {({ open }) => {
+                {({ open }: { open: boolean }) => {
                   checkIfStateChanged(open);
                   return (
                     <div className="mx-auto w-full max-w-xl">
@@ -226,7 +263,7 @@ export default function Actionbar({
                 "flex origin-top flex-col transition duration-300 ease-out data-closed:translate-y-8 data-closed:opacity-0",
               )}
             >
-              {({ open }) => {
+              {({ open }: { open: boolean }) => {
                 checkIfStateChanged(open);
                 return <ExtensionPopover />;
               }}
@@ -258,6 +295,7 @@ export default function Actionbar({
               }}
             />
           </div>
+
           <div>
             <Button
               size="XS"
@@ -281,6 +319,52 @@ export default function Actionbar({
               onClick={() => requestFullscreen()}
             />
           </div>
+          <Popover>
+            <PopoverButton as={Fragment} disabled={!isAudioEnabledInUsb}>
+              <div title={!isAudioEnabledInUsb ? "Audio needs to be enabled in USB device settings" : undefined}>
+                <Button
+                  size="XS"
+                  theme="light"
+                  text="Audio"
+                  disabled={!isAudioEnabledInUsb}
+                  LeadingIcon={({ className }) => (
+                    <div className="flex items-center">
+                      {!isAudioEnabledInUsb ? (
+                        <MdVolumeOff className={cx(className, "text-gray-400")} />
+                      ) : isMuted ? (
+                        <MdVolumeOff className={cx(className, "text-red-500")} />
+                      ) : (
+                        <MdVolumeUp className={cx(className, "text-green-500")} />
+                      )}
+                      <MdGraphicEq className={cx(className, "ml-1", !isAudioEnabledInUsb ? "text-gray-400" : "text-blue-500")} />
+                    </div>
+                  )}
+                  onClick={() => {
+                    if (isAudioEnabledInUsb) {
+                      setDisableVideoFocusTrap(true);
+                    }
+                  }}
+                />
+              </div>
+            </PopoverButton>
+            <PopoverPanel
+              anchor="bottom end"
+              transition
+              className={cx(
+                "z-10 flex origin-top flex-col overflow-visible!",
+                "flex origin-top flex-col transition duration-300 ease-out data-closed:translate-y-8 data-closed:opacity-0",
+              )}
+            >
+              {({ open }: { open: boolean }) => {
+                checkIfStateChanged(open);
+                return (
+                  <div className="mx-auto">
+                    <AudioControlPopover microphone={microphone} />
+                  </div>
+                );
+              }}
+            </PopoverPanel>
+          </Popover>
         </div>
       </div>
     </Container>

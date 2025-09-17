@@ -41,7 +41,7 @@ REMOTE_USER="root"
 REMOTE_PATH="/userdata/jetkvm/bin"
 SKIP_UI_BUILD=false
 RESET_USB_HID_DEVICE=false
-LOG_TRACE_SCOPES="${LOG_TRACE_SCOPES:-jetkvm,cloud,websocket,native,jsonrpc}"
+LOG_TRACE_SCOPES="${LOG_TRACE_SCOPES:-jetkvm,cloud,websocket,native,jsonrpc,audio}"
 RUN_GO_TESTS=false
 RUN_GO_TESTS_ONLY=false
 INSTALL_APP=false
@@ -107,6 +107,9 @@ if [ "$RUN_GO_TESTS" = true ]; then
     msg_info "▶ Building go tests"
     make build_dev_test  
 
+    msg_info "▶ Cleaning up /tmp directory on remote host"
+    ssh "${REMOTE_USER}@${REMOTE_HOST}" "rm -rf /tmp/tmp.* /tmp/device-tests.* || true"
+
     msg_info "▶ Copying device-tests.tar.gz to remote host"
     ssh "${REMOTE_USER}@${REMOTE_HOST}" "cat > /tmp/device-tests.tar.gz" < device-tests.tar.gz
 
@@ -119,7 +122,7 @@ tar zxf /tmp/device-tests.tar.gz
 ./gotestsum --format=testdox \
     --jsonfile=/tmp/device-tests.json \
     --post-run-command 'sh -c "echo $TESTS_FAILED > /tmp/device-tests.failed"' \
-    --raw-command -- ./run_all_tests -json
+    --raw-command -- sh ./run_all_tests -json
 
 GOTESTSUM_EXIT_CODE=$?
 if [ $GOTESTSUM_EXIT_CODE -ne 0 ]; then
@@ -159,8 +162,8 @@ else
 	msg_info "▶ Building development binary"
 	make build_dev
 	
-	# Kill any existing instances of the application
-	ssh "${REMOTE_USER}@${REMOTE_HOST}" "killall jetkvm_app_debug || true"
+	# Kill any existing instances of the application (specific cleanup)
+	ssh "${REMOTE_USER}@${REMOTE_HOST}" "killall jetkvm_app || true; killall jetkvm_native || true; killall jetkvm_app_debug || true; sleep 2"
 	
 	# Copy the binary to the remote host
 	ssh "${REMOTE_USER}@${REMOTE_HOST}" "cat > ${REMOTE_PATH}/jetkvm_app_debug" < bin/jetkvm_app
@@ -180,9 +183,18 @@ set -e
 # Set the library path to include the directory where librockit.so is located
 export LD_LIBRARY_PATH=/oem/usr/lib:\$LD_LIBRARY_PATH
 
-# Kill any existing instances of the application
+# Kill any existing instances of the application (specific cleanup)
 killall jetkvm_app || true
+killall jetkvm_native || true
 killall jetkvm_app_debug || true
+sleep 2
+
+# Verify no processes are using port 80
+if netstat -tlnp | grep :80 > /dev/null 2>&1; then
+    echo "Warning: Port 80 still in use, attempting to free it..."
+    fuser -k 80/tcp || true
+    sleep 1
+fi
 
 # Navigate to the directory where the binary will be stored
 cd "${REMOTE_PATH}"

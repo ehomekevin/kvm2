@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.bug.st/serial"
 
+	"github.com/jetkvm/kvm/internal/audio"
 	"github.com/jetkvm/kvm/internal/usbgadget"
 	"github.com/jetkvm/kvm/internal/utils"
 )
@@ -893,10 +894,119 @@ func updateUsbRelatedConfig() error {
 	return nil
 }
 
+// validateAudioConfiguration checks if audio functionality can be enabled
+func validateAudioConfiguration(enabled bool) error {
+	if !enabled {
+		return nil // Disabling audio is always allowed
+	}
+
+	// Check if audio supervisor is available
+	if audioSupervisor == nil {
+		return fmt.Errorf("audio supervisor not initialized - audio functionality not available")
+	}
+
+	// Check if ALSA devices are available by attempting to list them
+	// This is a basic check to ensure the system has audio capabilities
+	if _, err := os.Stat("/proc/asound/cards"); os.IsNotExist(err) {
+		return fmt.Errorf("no ALSA sound cards detected - audio hardware not available")
+	}
+
+	// Check if USB gadget audio function is supported
+	if _, err := os.Stat("/sys/kernel/config/usb_gadget"); os.IsNotExist(err) {
+		return fmt.Errorf("USB gadget configfs not available - cannot enable USB audio")
+	}
+
+	return nil
+}
+
 func rpcSetUsbDevices(usbDevices usbgadget.Devices) error {
+	// Validate audio configuration before proceeding
+	if err := validateAudioConfiguration(usbDevices.Audio); err != nil {
+		logger.Warn().Err(err).Msg("audio configuration validation failed")
+		return fmt.Errorf("audio validation failed: %w", err)
+	}
+
+	// Check if audio state is changing
+	previousAudioEnabled := config.UsbDevices != nil && config.UsbDevices.Audio
+	newAudioEnabled := usbDevices.Audio
+
+	// Handle audio process management if state is changing
+	if previousAudioEnabled != newAudioEnabled {
+		if !newAudioEnabled {
+			// Stop audio processes when audio is disabled
+			logger.Info().Msg("stopping audio processes due to audio device being disabled")
+
+			// Stop audio input manager if active
+			if currentSession != nil && currentSession.AudioInputManager != nil && currentSession.AudioInputManager.IsRunning() {
+				logger.Info().Msg("stopping audio input manager")
+				currentSession.AudioInputManager.Stop()
+				// Wait for audio input to fully stop
+				for i := 0; i < 50; i++ { // Wait up to 5 seconds
+					if !currentSession.AudioInputManager.IsRunning() {
+						break
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				logger.Info().Msg("audio input manager stopped")
+			}
+
+			// Stop audio output supervisor
+			if audioSupervisor != nil && audioSupervisor.IsRunning() {
+				logger.Info().Msg("stopping audio output supervisor")
+				audioSupervisor.Stop()
+				// Wait for audio processes to fully stop before proceeding
+				for i := 0; i < 50; i++ { // Wait up to 5 seconds
+					if !audioSupervisor.IsRunning() {
+						break
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				logger.Info().Msg("audio output supervisor stopped")
+			}
+
+			logger.Info().Msg("audio processes stopped, proceeding with USB gadget reconfiguration")
+		} else if newAudioEnabled && audioSupervisor != nil && !audioSupervisor.IsRunning() {
+			// Start audio processes when audio is enabled (after USB reconfiguration)
+			logger.Info().Msg("audio will be started after USB gadget reconfiguration")
+		}
+	}
+
 	config.UsbDevices = &usbDevices
 	gadget.SetGadgetDevices(config.UsbDevices)
-	return updateUsbRelatedConfig()
+
+	// Apply USB gadget configuration changes
+	err := updateUsbRelatedConfig()
+	if err != nil {
+		return err
+	}
+
+	// Start audio processes after successful USB reconfiguration if needed
+	if previousAudioEnabled != newAudioEnabled && newAudioEnabled && audioSupervisor != nil {
+		// Ensure supervisor is fully stopped before starting
+		for i := 0; i < 50; i++ { // Wait up to 5 seconds
+			if !audioSupervisor.IsRunning() {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		logger.Info().Msg("starting audio processes after USB gadget reconfiguration")
+		if err := audioSupervisor.Start(); err != nil {
+			logger.Error().Err(err).Msg("failed to start audio supervisor")
+			// Don't return error here as USB reconfiguration was successful
+		} else {
+			// Broadcast audio device change event to notify WebRTC session
+			broadcaster := audio.GetAudioEventBroadcaster()
+			broadcaster.BroadcastAudioDeviceChanged(true, "usb_reconfiguration")
+			logger.Info().Msg("broadcasted audio device change event after USB reconfiguration")
+		}
+	} else if previousAudioEnabled != newAudioEnabled {
+		// Broadcast audio device change event for disabling audio
+		broadcaster := audio.GetAudioEventBroadcaster()
+		broadcaster.BroadcastAudioDeviceChanged(newAudioEnabled, "usb_reconfiguration")
+		logger.Info().Bool("enabled", newAudioEnabled).Msg("broadcasted audio device change event after USB reconfiguration")
+	}
+
+	return nil
 }
 
 func rpcSetUsbDeviceState(device string, enabled bool) error {
@@ -909,6 +1019,68 @@ func rpcSetUsbDeviceState(device string, enabled bool) error {
 		config.UsbDevices.Keyboard = enabled
 	case "massStorage":
 		config.UsbDevices.MassStorage = enabled
+	case "audio":
+		// Validate audio configuration before proceeding
+		if err := validateAudioConfiguration(enabled); err != nil {
+			logger.Warn().Err(err).Msg("audio device state validation failed")
+			return fmt.Errorf("audio validation failed: %w", err)
+		}
+		// Handle audio process management
+		if !enabled {
+			// Stop audio processes when audio is disabled
+			logger.Info().Msg("stopping audio processes due to audio device being disabled")
+
+			// Stop audio input manager if active
+			if currentSession != nil && currentSession.AudioInputManager != nil && currentSession.AudioInputManager.IsRunning() {
+				logger.Info().Msg("stopping audio input manager")
+				currentSession.AudioInputManager.Stop()
+				// Wait for audio input to fully stop
+				for i := 0; i < 50; i++ { // Wait up to 5 seconds
+					if !currentSession.AudioInputManager.IsRunning() {
+						break
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				logger.Info().Msg("audio input manager stopped")
+			}
+
+			// Stop audio output supervisor
+			if audioSupervisor != nil && audioSupervisor.IsRunning() {
+				logger.Info().Msg("stopping audio output supervisor")
+				audioSupervisor.Stop()
+				// Wait for audio processes to fully stop
+				for i := 0; i < 50; i++ { // Wait up to 5 seconds
+					if !audioSupervisor.IsRunning() {
+						break
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				logger.Info().Msg("audio output supervisor stopped")
+			}
+		} else if enabled && audioSupervisor != nil {
+			// Ensure supervisor is fully stopped before starting
+			for i := 0; i < 50; i++ { // Wait up to 5 seconds
+				if !audioSupervisor.IsRunning() {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			// Start audio processes when audio is enabled
+			logger.Info().Msg("starting audio processes due to audio device being enabled")
+			if err := audioSupervisor.Start(); err != nil {
+				logger.Error().Err(err).Msg("failed to start audio supervisor")
+			} else {
+				// Broadcast audio device change event to notify WebRTC session
+				broadcaster := audio.GetAudioEventBroadcaster()
+				broadcaster.BroadcastAudioDeviceChanged(true, "device_enabled")
+				logger.Info().Msg("broadcasted audio device change event after enabling audio device")
+			}
+			// Always broadcast the audio device change event regardless of enable/disable
+			broadcaster := audio.GetAudioEventBroadcaster()
+			broadcaster.BroadcastAudioDeviceChanged(enabled, "device_state_changed")
+			logger.Info().Bool("enabled", enabled).Msg("broadcasted audio device state change event")
+		}
+		config.UsbDevices.Audio = enabled
 	default:
 		return fmt.Errorf("invalid device: %s", device)
 	}

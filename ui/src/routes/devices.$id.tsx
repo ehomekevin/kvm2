@@ -36,6 +36,8 @@ import {
   useVideoStore,
   VideoState,
 } from "@/hooks/stores";
+import { useMicrophone } from "@/hooks/useMicrophone";
+import { useAudioEvents } from "@/hooks/useAudioEvents";
 import WebRTCVideo from "@components/WebRTCVideo";
 import DashboardNavbar from "@components/Header";
 const ConnectionStatsSidebar = lazy(() => import('@/components/sidebar/connectionStats'));
@@ -52,6 +54,7 @@ import { useDeviceUiNavigation } from "@/hooks/useAppNavigation";
 import { FeatureFlagProvider } from "@/providers/FeatureFlagProvider";
 import { DeviceStatus } from "@routes/welcome-local";
 import { SystemVersionInfo } from "@routes/devices.$id.settings.general.update";
+import audioQualityService from "@/services/audioQualityService";
 
 interface LocalLoaderResp {
   authMode: "password" | "noPassword" | null;
@@ -139,6 +142,7 @@ export default function KvmIdRoute() {
   } = useRTCStore();
 
   const location = useLocation();
+
   const isLegacySignalingEnabled = useRef(false);
   const [connectionFailed, setConnectionFailed] = useState(false);
 
@@ -471,11 +475,32 @@ export default function KvmIdRoute() {
       }
     };
 
-    pc.ontrack = function (event) {
-      setMediaStream(event.streams[0]);
+    pc.ontrack = function (event: RTCTrackEvent) {
+      // Handle separate MediaStreams for audio and video tracks
+      const track = event.track;
+      const streams = event.streams;
+      
+      if (streams && streams.length > 0) {
+        // Get existing MediaStream or create a new one
+        const existingStream = useRTCStore.getState().mediaStream;
+        let combinedStream: MediaStream;
+        
+        if (existingStream) {
+          combinedStream = existingStream;
+          // Add the new track to the existing stream
+          combinedStream.addTrack(track);
+        } else {
+          // Create a new MediaStream with the track
+          combinedStream = new MediaStream([track]);
+        }
+        
+        setMediaStream(combinedStream);
+      }
     };
 
     setTransceiver(pc.addTransceiver("video", { direction: "recvonly" }));
+    // Add audio transceiver to receive audio from the server and send microphone audio
+    pc.addTransceiver("audio", { direction: "sendrecv" });
 
     const rpcDataChannel = pc.createDataChannel("rpc");
     rpcDataChannel.onopen = () => {
@@ -527,6 +552,11 @@ export default function KvmIdRoute() {
       setPeerConnection(null);
     };
   }, [clearCandidatePairStats, clearInboundRtpStats, setPeerConnection, setSidebarView]);
+
+  // Register callback with audioQualityService
+  useEffect(() => {
+    audioQualityService.setReconnectionCallback(setupPeerConnection);
+  }, [setupPeerConnection]);
 
   // TURN server usage detection
   useEffect(() => {
@@ -648,6 +678,25 @@ export default function KvmIdRoute() {
   }
 
   const { send } = useJsonRpc(onJsonRpcRequest);
+
+  // Initialize microphone hook
+  const microphoneHook = useMicrophone();
+  const { syncMicrophoneState } = microphoneHook;
+
+  // Handle audio device changes to sync microphone state
+  const handleAudioDeviceChanged = useCallback((data: { enabled: boolean; reason: string }) => {
+    console.log('[AudioDeviceChanged] Audio device changed:', data);
+    // Sync microphone state when audio device configuration changes
+    // This ensures the microphone state is properly synchronized after USB audio reconfiguration
+    if (syncMicrophoneState) {
+      setTimeout(() => {
+        syncMicrophoneState();
+      }, 500); // Small delay to ensure backend state is settled
+    }
+  }, [syncMicrophoneState]);
+
+  // Use audio events hook with device change handler
+  useAudioEvents(handleAudioDeviceChanged);
 
   useEffect(() => {
     if (rpcDataChannel?.readyState !== "open") return;
@@ -832,7 +881,7 @@ export default function KvmIdRoute() {
           />
 
           <div className="relative flex h-full w-full overflow-hidden">
-            <WebRTCVideo />
+            <WebRTCVideo microphone={microphoneHook} />
             <div
               style={{ animationDuration: "500ms" }}
               className="animate-slideUpFade pointer-events-none absolute inset-0 flex items-center justify-center p-4"
@@ -904,6 +953,7 @@ function SidebarContainer(props: SidebarContainerProps) {
               <ConnectionStatsSidebar />
             </motion.div>
           )}
+
         </AnimatePresence>
       </div>
     </div>

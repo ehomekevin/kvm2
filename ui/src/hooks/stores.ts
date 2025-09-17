@@ -7,6 +7,8 @@ import {
   MAX_KEYS_PER_STEP,
 } from "@/constants/macros";
 
+import { devWarn } from '../utils/debug';
+
 // Define the JsonRpc types for better type checking
 interface JsonRpcResponse {
   jsonrpc: string;
@@ -120,6 +122,16 @@ export interface RTCState {
   mediaStream: MediaStream | null;
   setMediaStream: (stream: MediaStream) => void;
 
+  // Microphone stream management
+  microphoneStream: MediaStream | null;
+  setMicrophoneStream: (stream: MediaStream | null) => void;
+  microphoneSender: RTCRtpSender | null;
+  setMicrophoneSender: (sender: RTCRtpSender | null) => void;
+  isMicrophoneActive: boolean;
+  setMicrophoneActive: (active: boolean) => void;
+  isMicrophoneMuted: boolean;
+  setMicrophoneMuted: (muted: boolean) => void;
+
   videoStreamStats: RTCInboundRtpStreamStats | null;
   appendVideoStreamStats: (stats: RTCInboundRtpStreamStats) => void;
   videoStreamStatsHistory: Map<number, RTCInboundRtpStreamStats>;
@@ -171,6 +183,16 @@ export const useRTCStore = create<RTCState>(set => ({
 
   mediaStream: null,
   setMediaStream: (stream: MediaStream) => set({ mediaStream: stream }),
+
+  // Microphone stream management
+  microphoneStream: null,
+  setMicrophoneStream: stream => set({ microphoneStream: stream }),
+  microphoneSender: null,
+  setMicrophoneSender: sender => set({ microphoneSender: sender }),
+  isMicrophoneActive: false,
+  setMicrophoneActive: active => set({ isMicrophoneActive: active }),
+  isMicrophoneMuted: false,
+  setMicrophoneMuted: muted => set({ isMicrophoneMuted: muted }),
 
   videoStreamStats: null,
   appendVideoStreamStats: (stats: RTCInboundRtpStreamStats) => set({ videoStreamStats: stats }),
@@ -333,6 +355,10 @@ export interface SettingsState {
   setVideoBrightness: (value: number) => void;
   videoContrast: number;
   setVideoContrast: (value: number) => void;
+
+  // Microphone persistence settings
+  microphoneWasEnabled: boolean;
+  setMicrophoneWasEnabled: (enabled: boolean) => void;
 }
 
 export const useSettingsStore = create(
@@ -378,6 +404,10 @@ export const useSettingsStore = create(
       setVideoBrightness: (value: number) => set({ videoBrightness: value }),
       videoContrast: 1.0,
       setVideoContrast: (value: number) => set({ videoContrast: value }),
+
+      // Microphone persistence settings
+      microphoneWasEnabled: false,
+      setMicrophoneWasEnabled: (enabled: boolean) => set({ microphoneWasEnabled: enabled }),
     }),
     {
       name: "settings",
@@ -732,7 +762,7 @@ export const useNetworkStateStore = create<NetworkState>((set, get) => ({
   setDhcpLeaseExpiry: (expiry: Date) => {
     const lease = get().dhcp_lease;
     if (!lease) {
-      console.warn("No lease found");
+      devWarn("No lease found");
       return;
     }
 
@@ -795,7 +825,7 @@ export const useMacrosStore = create<MacrosState>((set, get) => ({
 
     const { sendFn } = get();
     if (!sendFn) {
-      console.warn("JSON-RPC send function not available.");
+      // console.warn("JSON-RPC send function not available.");
       return;
     }
 
@@ -805,7 +835,7 @@ export const useMacrosStore = create<MacrosState>((set, get) => ({
       await new Promise<void>((resolve, reject) => {
         sendFn("getKeyboardMacros", {}, (response: JsonRpcResponse) => {
           if (response.error) {
-            console.error("Error loading macros:", response.error);
+            // console.error("Error loading macros:", response.error);
             reject(new Error(response.error.message));
             return;
           }
@@ -829,8 +859,8 @@ export const useMacrosStore = create<MacrosState>((set, get) => ({
           resolve();
         });
       });
-    } catch (error) {
-      console.error("Failed to load macros:", error);
+    } catch {
+      // console.error("Failed to load macros:", _error);
     } finally {
       set({ loading: false });
     }
@@ -839,20 +869,20 @@ export const useMacrosStore = create<MacrosState>((set, get) => ({
   saveMacros: async (macros: KeySequence[]) => {
     const { sendFn } = get();
     if (!sendFn) {
-      console.warn("JSON-RPC send function not available.");
+      // console.warn("JSON-RPC send function not available.");
       throw new Error("JSON-RPC send function not available");
     }
 
     if (macros.length > MAX_TOTAL_MACROS) {
-      console.error(`Cannot save: exceeded maximum of ${MAX_TOTAL_MACROS} macros`);
+      // console.error(`Cannot save: exceeded maximum of ${MAX_TOTAL_MACROS} macros`);
       throw new Error(`Cannot save: exceeded maximum of ${MAX_TOTAL_MACROS} macros`);
     }
 
     for (const macro of macros) {
       if (macro.steps.length > MAX_STEPS_PER_MACRO) {
-        console.error(
-          `Cannot save: macro "${macro.name}" exceeds maximum of ${MAX_STEPS_PER_MACRO} steps`,
-        );
+        // console.error(
+        //   `Cannot save: macro "${macro.name}" exceeds maximum of ${MAX_STEPS_PER_MACRO} steps`,
+        // );
         throw new Error(
           `Cannot save: macro "${macro.name}" exceeds maximum of ${MAX_STEPS_PER_MACRO} steps`,
         );
@@ -861,9 +891,9 @@ export const useMacrosStore = create<MacrosState>((set, get) => ({
       for (let i = 0; i < macro.steps.length; i++) {
         const step = macro.steps[i];
         if (step.keys && step.keys.length > MAX_KEYS_PER_STEP) {
-          console.error(
-            `Cannot save: macro "${macro.name}" step ${i + 1} exceeds maximum of ${MAX_KEYS_PER_STEP} keys`,
-          );
+          // console.error(
+          //   `Cannot save: macro "${macro.name}" step ${i + 1} exceeds maximum of ${MAX_KEYS_PER_STEP} keys`,
+          // );
           throw new Error(
             `Cannot save: macro "${macro.name}" step ${i + 1} exceeds maximum of ${MAX_KEYS_PER_STEP} keys`,
           );
@@ -890,7 +920,7 @@ export const useMacrosStore = create<MacrosState>((set, get) => ({
       });
 
       if (response.error) {
-        console.error("Error saving macros:", response.error);
+        // console.error("Error saving macros:", response.error);
         const errorMessage =
           typeof response.error.data === "string"
             ? response.error.data
@@ -900,9 +930,6 @@ export const useMacrosStore = create<MacrosState>((set, get) => ({
 
       // Only update the store if the request was successful
       set({ macros: macrosWithSortOrder });
-    } catch (error) {
-      console.error("Failed to save macros:", error);
-      throw error;
     } finally {
       set({ loading: false });
     }
